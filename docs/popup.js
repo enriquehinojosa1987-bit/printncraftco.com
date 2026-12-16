@@ -1,157 +1,181 @@
 /*
- * Print & Craft Co. — Exit-intent / timed discount popup
- * Loaded as a standalone script at the end of <body> (like cart-badge.js),
- * so it lives OUTSIDE the GoHighLevel __NUXT__ hydration tree and is never
- * reverted on re-render.
+ * Print & Craft Co. — Exit-intent / timed DISCOUNT popup (v2, GHL-free).
+ * Email signup saved to Brevo via the shop's own API (shop.printncraftco.com),
+ * which replies with the WELCOME10 coupon code and emails it to the visitor.
+ * Loaded standalone at the end of <body> on all main-site pages.
  *
- * ── SETUP ──────────────────────────────────────────────────────────────
- * 1. In GoHighLevel, build a SHORT form: Email (required) + First Name
- *    (optional). Set its on-submit to reveal / email the discount code.
- * 2. Paste that form's embed URL below as GHL_FORM_URL and set GHL_FORM_ID
- *    to the form id (the trailing segment of the URL). Until then the popup
- *    stays disabled and nothing renders.
- * ───────────────────────────────────────────────────────────────────────
+ * Test any time with ?poppreview=1 on any page.
  */
 (function () {
   "use strict";
 
-  // ── CONFIG ────────────────────────────────────────────────────────────
-  var GHL_FORM_ID  = "xgjFuIVnZgzsLxfdN7fE";
-  var GHL_FORM_URL = "https://links.scalesmartsoftware.com/widget/form/" + GHL_FORM_ID;
-  var FORM_HEIGHT  = 300;          // px initial floor; GHL's form_embed.js grows it to fit (incl. success message)
-  var TIMED_DELAY  = 25000;        // show after 25s if exit-intent hasn't fired
-  var ARM_EXIT_AFTER = 5000;       // don't arm exit-intent for the first 5s
-  var SNOOZE_DAYS  = 7;            // don't re-show for this many days after shown/dismissed
+  var SHOP_API = "https://shop.printncraftco.com/wp-json/pnc/v1/lead";
+  var TIMED_DELAY  = 25000;        /* show after 25s if exit-intent hasn't fired */
+  var ARM_EXIT_AFTER = 5000;       /* don't arm exit-intent for the first 5s */
+  var SNOOZE_DAYS  = 7;            /* don't re-show for this many days after shown/dismissed */
+  var PREVIEW = /poppreview/.test(location.search);
 
   var HEADLINE = "Get 10% Off Your First Order";
   var SUBTEXT  = "Join our list for a one-time discount code, new drops, and deals — crafted in South Texas, shipped to all 50 states.";
 
-  // Bail out until a real form is configured.
-  if (GHL_FORM_ID === "REPLACE_WITH_FORM_ID") {
-    console.warn("[pnc-popup] disabled: set GHL_FORM_ID in /popup.js to enable.");
-    return;
-  }
-
-  // ── FREQUENCY CAP ─────────────────────────────────────────────────────
+  /* ── FREQUENCY CAP ─────────────────────────────────────────────────── */
   var LS_SHOWN = "pnc_popup_shown_at";
   var LS_DONE  = "pnc_popup_submitted";
   function recentlyShown() {
+    if (PREVIEW) return false;
     try {
       if (localStorage.getItem(LS_DONE) === "1") return true;
       var t = parseInt(localStorage.getItem(LS_SHOWN) || "0", 10);
       return t && (Date.now() - t) < SNOOZE_DAYS * 864e5;
     } catch (e) { return false; }
   }
-  function markShown()     { try { localStorage.setItem(LS_SHOWN, String(Date.now())); } catch (e) {} }
-  function markSubmitted() { try { localStorage.setItem(LS_DONE, "1"); } catch (e) {} }
+  function markShown()     { try { if (!PREVIEW) localStorage.setItem(LS_SHOWN, String(Date.now())); } catch (e) {} }
+  function markSubmitted() { try { if (!PREVIEW) localStorage.setItem(LS_DONE, "1"); } catch (e) {} }
 
   if (recentlyShown()) return;
 
-  // ── STYLES ────────────────────────────────────────────────────────────
+  /* ── STYLES ─────────────────────────────────────────────────────────── */
   var css = ''
     + '.pnc-pop-overlay{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;'
     + 'justify-content:center;padding:20px;background:rgba(17,17,17,.6);opacity:0;'
-    + 'transition:opacity .3s ease;-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}'
+    + 'transition:opacity .3s ease;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);}'
     + '.pnc-pop-overlay.pnc-open{opacity:1;}'
-    + '.pnc-pop-card{position:relative;width:100%;max-width:440px;background:#fff;border-radius:16px;'
-    + 'box-shadow:0 24px 60px rgba(0,0,0,.28);padding:34px 30px 26px;text-align:center;'
-    + 'transform:translateY(16px) scale(.98);transition:transform .3s ease;font-family:"Lato",Arial,sans-serif;}'
+    + '.pnc-pop-card{position:relative;width:100%;max-width:440px;background:#fff;border-radius:18px;'
+    + 'box-shadow:0 24px 60px rgba(0,0,0,.28);padding:36px 32px 24px;text-align:center;'
+    + 'transform:translateY(16px) scale(.98);transition:transform .3s cubic-bezier(.16,1,.3,1);'
+    + 'font-family:Inter,-apple-system,BlinkMacSystemFont,Arial,sans-serif;overflow:hidden;}'
     + '.pnc-pop-overlay.pnc-open .pnc-pop-card{transform:translateY(0) scale(1);}'
-    + '.pnc-pop-logo{height:34px;width:auto;margin:0 auto 16px;display:block;}'
-    + '.pnc-pop-card h2{font-family:"Montserrat",Arial,sans-serif;font-size:1.7rem;line-height:1.15;'
-    + 'font-weight:800;letter-spacing:-.02em;color:#111;margin:0 0 10px;}'
-    + '.pnc-pop-card p.pnc-sub{font-size:.98rem;line-height:1.5;color:#555;margin:0 0 18px;}'
-    + '.pnc-pop-form{width:100%;border:none;display:block;}'
-    + '.pnc-pop-close{position:absolute;top:12px;right:14px;width:32px;height:32px;border:none;'
-    + 'background:#f2f2f4;border-radius:50%;color:#555;font-size:20px;line-height:1;cursor:pointer;'
-    + 'display:flex;align-items:center;justify-content:center;transition:background .2s,color .2s;}'
-    + '.pnc-pop-close:hover{background:#111;color:#fff;}'
-    + '.pnc-pop-dismiss{display:inline-block;margin-top:14px;background:none;border:none;'
-    + 'color:#999;font-size:.85rem;cursor:pointer;text-decoration:underline;font-family:inherit;}'
-    + '.pnc-pop-dismiss:hover{color:#555;}'
-    + '@media (max-width:480px){.pnc-pop-card{max-width:100%;border-radius:16px 16px 0 0;'
-    + 'padding:28px 20px 20px;}.pnc-pop-overlay{align-items:flex-end;padding:0;}'
-    + '.pnc-pop-card h2{font-size:1.45rem;}}'
-    + '@media (prefers-reduced-motion:reduce){.pnc-pop-overlay,.pnc-pop-card{transition:none;}}';
+    + '.pnc-pop-rail{position:absolute;top:0;left:0;right:0;height:6px;'
+    + 'background:linear-gradient(135deg,#FFD1B3,#FAD0E6,#C8B6FF);}'
+    + '.pnc-pop-logo{height:42px;width:auto;margin:4px auto 14px;display:block;}'
+    + '.pnc-pop-badge{display:inline-block;background:#E93D3D;color:#fff;font-size:11px;'
+    + 'font-weight:800;letter-spacing:.09em;text-transform:uppercase;border-radius:50px;'
+    + 'padding:6px 14px;margin-bottom:12px;}'
+    + '.pnc-pop-head{font-size:25px;font-weight:800;letter-spacing:-.02em;color:#111;margin:0 0 8px;}'
+    + '.pnc-pop-sub{font-size:13.5px;line-height:1.55;color:#555;margin:0 0 18px;}'
+    + '.pnc-pop-input{width:100%;box-sizing:border-box;border:1px solid #e3e3e3;border-radius:12px;'
+    + 'padding:14px 16px;font-size:14px;color:#111;background:#fff;outline:none;margin-bottom:10px;'
+    + 'font-family:inherit;transition:border-color .2s;}'
+    + '.pnc-pop-input:focus{border-color:#C8B6FF;box-shadow:0 0 0 3px rgba(200,182,255,.25);}'
+    + '.pnc-pop-hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0;}'
+    + '.pnc-pop-btn{width:100%;border:none;border-radius:50px;padding:16px 20px;'
+    + 'background:linear-gradient(135deg,#FFD1B3,#FAD0E6,#C8B6FF);color:#111;font-size:14px;'
+    + 'font-weight:700;text-transform:uppercase;letter-spacing:.05em;cursor:pointer;'
+    + 'box-shadow:0 6px 18px rgba(200,182,255,.4);transition:box-shadow .3s ease;font-family:inherit;}'
+    + '.pnc-pop-btn:hover{box-shadow:0 10px 28px rgba(200,182,255,.6);}'
+    + '.pnc-pop-btn:disabled{opacity:.6;cursor:default;}'
+    + '.pnc-pop-msg{font-size:13px;margin-top:12px;display:none;}'
+    + '.pnc-pop-msg.error{display:block;color:#E93D3D;font-weight:600;}'
+    + '.pnc-pop-msg.success{display:block;background:#f6f6f6;border-radius:12px;padding:12px;color:#111;}'
+    + '.pnc-pop-code{display:inline-block;margin:8px 0 4px;padding:8px 18px;border:2px dashed #C8B6FF;'
+    + 'border-radius:50px;font-size:19px;font-weight:800;letter-spacing:.08em;color:#111;}'
+    + '.pnc-pop-foot{margin-top:14px;font-size:11px;color:#a5a5a5;letter-spacing:.02em;}'
+    + '@media(max-width:480px){.pnc-pop-card{padding:30px 20px 20px;}.pnc-pop-head{font-size:21px;}}';
 
-  var styleEl = document.createElement("style");
-  styleEl.textContent = css;
-  document.head.appendChild(styleEl);
+  var style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
 
-  // ── MARKUP ────────────────────────────────────────────────────────────
-  var overlay = document.createElement("div");
-  overlay.className = "pnc-pop-overlay";
-  overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-modal", "true");
-  overlay.setAttribute("aria-label", HEADLINE);
-  overlay.innerHTML = ''
-    + '<div class="pnc-pop-card">'
-    +   '<button class="pnc-pop-close" aria-label="Close">×</button>'
-    +   '<img class="pnc-pop-logo" src="/brand/logo-landscape.svg" alt="Print & Craft Co.">'
-    +   '<h2>' + HEADLINE + '</h2>'
-    +   '<p class="pnc-sub">' + SUBTEXT + '</p>'
-    +   '<iframe class="pnc-pop-form" src="' + GHL_FORM_URL + '" '
-    +     'style="width:100%;min-height:' + FORM_HEIGHT + 'px;border:none;" '
-    +     'title="Discount signup form" scrolling="no"></iframe>'
-    +   '<button class="pnc-pop-dismiss">No thanks, maybe later</button>'
-    + '</div>';
+  /* ── BUILD ──────────────────────────────────────────────────────────── */
+  function build() {
+    if (document.getElementById("pncPopOverlay")) return true;
+    var ov = document.createElement("div");
+    ov.id = "pncPopOverlay";
+    ov.className = "pnc-pop-overlay";
+    ov.innerHTML =
+      '<div class="pnc-pop-card" role="dialog" aria-modal="true" aria-label="10% off your first order">' +
+        '<div class="pnc-pop-rail"></div>' +
+        '<button id="pncPopClose" aria-label="Close" style="position:absolute;top:12px;right:14px;' +
+          'background:none;border:none;font-size:24px;line-height:1;color:#999;cursor:pointer;' +
+          'font-family:inherit;">&times;</button>' +
+        '<img class="pnc-pop-logo" src="/brand/n-icon.svg" alt="Print & Craft Co.">' +
+        '<div class="pnc-pop-badge">10% Off</div>' +
+        '<h3 class="pnc-pop-head">' + HEADLINE + '</h3>' +
+        '<p class="pnc-pop-sub">' + SUBTEXT + '</p>' +
+        '<form id="pncPopForm" novalidate>' +
+          '<input type="text" id="pncPopName" placeholder="First name (optional)" autocomplete="given-name">' +
+          '<input type="email" id="pncPopEmail" placeholder="Your email address" autocomplete="email" required>' +
+          '<input type="text" id="pncPopHp" class="pnc-pop-hp" tabindex="-1" aria-hidden="true" autocomplete="off">' +
+          '<button type="submit" class="pnc-pop-btn">Claim My 10% Off</button>' +
+        '</form>' +
+        '<div id="pncPopMsg" class="pnc-pop-msg"></div>' +
+        '<div class="pnc-pop-foot">One email — your code and occasional drops. Unsubscribe anytime.</div>' +
+      '</div>';
+    document.body.appendChild(ov);
+    requestAnimationFrame(function () { ov.classList.add("pnc-open"); });
 
-  var closed = false;
-  function open() {
-    if (closed || document.body.contains(overlay)) return;
-    document.body.appendChild(overlay);
-    // load GHL's resizer for the embedded form
-    if (!document.querySelector('script[src*="form_embed.js"]')) {
-      var s = document.createElement("script");
-      s.src = "https://links.scalesmartsoftware.com/js/form_embed.js";
-      document.body.appendChild(s);
+    function close() {
+      ov.classList.remove("pnc-open");
+      setTimeout(function () { ov.remove(); }, 260);
+      document.removeEventListener("keydown", esc);
     }
-    requestAnimationFrame(function () { overlay.classList.add("pnc-open"); });
-    markShown();
-    teardownTriggers();
-  }
-  function close() {
-    closed = true;
-    overlay.classList.remove("pnc-open");
-    setTimeout(function () { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }, 300);
-    teardownTriggers();
+    function esc(e) { if (e.key === "Escape") close(); }
+    ov.addEventListener("click", function (e) { if (e.target === ov) close(); });
+    ov.querySelector("#pncPopClose").addEventListener("click", close);
+    document.addEventListener("keydown", esc);
+
+    var form = ov.querySelector("#pncPopForm");
+    var msg = ov.querySelector("#pncPopMsg");
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var email = form.querySelector("#pncPopEmail").value.trim();
+      var name = form.querySelector("#pncPopName").value.trim();
+      var btn = form.querySelector(".pnc-pop-btn");
+      msg.className = "pnc-pop-msg";
+      msg.textContent = "";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        msg.className = "pnc-pop-msg error";
+        msg.textContent = "Please enter a valid email address.";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Getting your code…";
+      fetch(SHOP_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ kind: "discount", email: email, name: name, hp: form.querySelector("#pncPopHp").value })
+      }).then(function (r) {
+        return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+      }).then(function (res) {
+        if (res.ok) {
+          markSubmitted();
+          form.querySelector("#pncPopEmail").style.display = "none";
+          form.querySelector("#pncPopName").style.display = "none";
+          form.querySelector("#pncPopHp").style.display = "none";
+          btn.style.display = "none";
+          msg.className = "pnc-pop-msg success";
+          msg.innerHTML = '<div style="font-weight:700;">Here you go — 10% off your first order:</div>' +
+            '<span class="pnc-pop-code">' + (res.j && res.j.code ? res.j.code : "WELCOME10") + '</span>' +
+            '<div style="font-size:12px;color:#555;margin-top:4px;">We also emailed the code to you. Enter it at checkout.</div>';
+        } else {
+          msg.className = "pnc-pop-msg error";
+          msg.textContent = (res.j && res.j.error) ? res.j.error : "Something went wrong — try again.";
+          btn.disabled = false;
+          btn.textContent = "Claim My 10% Off";
+        }
+      }).catch(function () {
+        msg.className = "pnc-pop-msg error";
+        msg.textContent = "Network hiccup — please try again.";
+        btn.disabled = false;
+        btn.textContent = "Claim My 10% Off";
+      });
+    });
+    return true;
   }
 
-  // ── TRIGGERS ──────────────────────────────────────────────────────────
-  var armed = false, timer = null;
-  function onExit(e) { if (armed && e.clientY <= 0) open(); }
-  function onKey(e)  { if (e.key === "Escape") close(); }
+  /* ── TRIGGERS ───────────────────────────────────────────────────────── */
+  function open() { markShown(); build(); }
 
-  function setupTriggers() {
-    timer = setTimeout(open, TIMED_DELAY);
-    // exit-intent only makes sense with a real cursor (desktop)
-    if (window.matchMedia && window.matchMedia("(hover:hover) and (pointer:fine)").matches) {
-      setTimeout(function () { armed = true; }, ARM_EXIT_AFTER);
-      document.addEventListener("mouseout", onExit);
-    }
-  }
-  function teardownTriggers() {
-    if (timer) { clearTimeout(timer); timer = null; }
-    document.removeEventListener("mouseout", onExit);
+  function init() {
+    var fired = false;
+    function once() { if (!fired) { fired = true; open(); } }
+    document.addEventListener("mouseout", function (e) {
+      if (Date.now() - ARM_EXIT_AFTER < 0) return;
+      if (!e.relatedTarget && e.clientY <= 8) once();      /* exit intent */
+    });
+    setTimeout(once, TIMED_DELAY);                         /* timed fallback */
   }
 
-  overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
-  overlay.querySelector(".pnc-pop-close").addEventListener("click", close);
-  overlay.querySelector(".pnc-pop-dismiss").addEventListener("click", close);
-  document.addEventListener("keydown", onKey);
-
-  // Best-effort: detect GHL form submission to suppress future popups.
-  window.addEventListener("message", function (e) {
-    if (typeof e.data === "string" && /form.*submit|submitted/i.test(e.data)) markSubmitted();
-    else if (e.data && typeof e.data === "object" &&
-             /submit/i.test(JSON.stringify(e.data)) && /form/i.test(JSON.stringify(e.data))) {
-      markSubmitted();
-    }
-  });
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", setupTriggers);
-  } else {
-    setupTriggers();
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
 })();
